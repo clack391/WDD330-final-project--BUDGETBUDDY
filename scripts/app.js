@@ -4,6 +4,7 @@ import { validateExpense, buildExpense, insertExpense, getRecentExpenses } from 
 import { setMonthlyBudget, budgetSnapshot } from './budgetManager.js';
 import { fetchRates, convertAmount, fetchAdvice } from './api.js';
 import { applyTheme, initThemeToggle } from './theme.js';
+import { showAlert } from '../alerts.js';
 
 const state = {
   data: loadData(),
@@ -29,7 +30,6 @@ const selectors = {
   adviceText: document.getElementById('advice-text'),
   adviceStatus: document.getElementById('advice-status'),
   expenseForm: document.getElementById('expense-form'),
-  expenseStatus: document.getElementById('expense-status'),
   expenseAmount: document.getElementById('expense-amount'),
   expenseCategory: document.getElementById('expense-category'),
   expenseDescription: document.getElementById('expense-description'),
@@ -45,11 +45,9 @@ const selectors = {
   convertFrom: document.getElementById('convert-from'),
   convertTo: document.getElementById('convert-to'),
   convertResult: document.getElementById('convert-result'),
-  convertStatus: document.getElementById('convert-status'),
   settingsForm: document.getElementById('settings-form'),
   budgetInput: document.getElementById('budget-input'),
   themeToggle: document.getElementById('theme-toggle'),
-  settingsStatus: document.getElementById('settings-status'),
   apiCheck: document.getElementById('run-api-checks'),
   apiCheckStatus: document.getElementById('api-check-status'),
   adviceRefresh: document.getElementById('advice-refresh'),
@@ -190,7 +188,6 @@ function renderAdvice() {
 }
 
 function renderConverterResult(output) {
-  selectors.convertStatus.textContent = '';
   selectors.convertResult.textContent = output || '';
 }
 
@@ -209,7 +206,6 @@ function render() {
 
 function handleExpenseSubmit(event) {
   event.preventDefault();
-  selectors.expenseStatus.textContent = '';
   const payload = {
     amount: selectors.expenseAmount.value,
     category: selectors.expenseCategory.value,
@@ -218,7 +214,7 @@ function handleExpenseSubmit(event) {
   };
   const validation = validateExpense(payload);
   if (!validation.valid) {
-    selectors.expenseStatus.textContent = validation.message;
+    showAlert(validation.message, 'error');
     return;
   }
   const expense = buildExpense(payload);
@@ -226,7 +222,7 @@ function handleExpenseSubmit(event) {
   saveData(state.data);
   selectors.expenseForm.reset();
   selectors.expenseDate.value = todayISO();
-  selectors.expenseStatus.textContent = 'Expense saved locally.';
+  showAlert('Expense saved!', 'success');
   renderBudget();
   renderRecent();
   renderHistory();
@@ -234,8 +230,7 @@ function handleExpenseSubmit(event) {
 
 async function handleConvert(event) {
   event.preventDefault();
-  const usingFresh = isRatesFresh(state.data.cache);
-  selectors.convertStatus.textContent = usingFresh ? 'Using cached rates...' : 'Fetching rates...';
+  showAlert('Converting...', 'info', 1500);
   selectors.convertResult.textContent = '';
   const amount = selectors.convertAmount.value;
   const from = selectors.convertFrom.value;
@@ -247,13 +242,13 @@ async function handleConvert(event) {
       rates: cache.rates,
     });
     if (converted === null) {
-      selectors.convertStatus.textContent = 'Conversion failed. Try different currencies.';
+      showAlert('Conversion failed. Try different currencies.', 'error');
       return;
     }
-    selectors.convertStatus.textContent = `Rates updated for ${cache.ratesBase}.`;
+    showAlert(`Using latest rates for ${cache.ratesBase}.`, 'success');
     selectors.convertResult.textContent = `${formatCurrency(amount, from)} → ${formatCurrency(converted, to)}`;
   } catch (err) {
-    selectors.convertStatus.textContent = `ExchangeRate API error: ${err.message}`;
+    showAlert(`ExchangeRate API error: ${err.message}`, 'error');
   }
 }
 
@@ -278,7 +273,7 @@ function handleSettingsSubmit(event) {
   const budgetValue = selectors.budgetInput.value;
   state.data = setMonthlyBudget(state.data, budgetValue);
   saveData(state.data);
-  selectors.settingsStatus.textContent = 'Settings saved.';
+  showAlert('Settings saved.', 'success');
   renderBudget();
 }
 
@@ -287,9 +282,9 @@ async function runApiChecks() {
   try {
     await ensureRatesAndOptions(state.data.cache?.ratesBase || 'USD');
     await fetchAdvice();
-    selectors.apiCheckStatus.textContent = 'APIs reachable. Converter and tips ready.';
+    showAlert('API checks passed! Converter and tips are ready.', 'success');
   } catch (err) {
-    selectors.apiCheckStatus.textContent = `API check failed: ${err.message}`;
+    showAlert(`API check failed: ${err.message}`, 'error');
   }
 }
 
@@ -299,6 +294,7 @@ function attachEvents() {
   selectors.settingsForm.addEventListener('submit', handleSettingsSubmit);
   selectors.apiCheck.addEventListener('click', runApiChecks);
   selectors.clearData.addEventListener('click', () => {
+    if (!confirm('Are you sure you want to reset all data? This cannot be undone.')) return;
     state.data = resetData();
     selectors.expenseForm.reset();
     selectors.settingsForm.reset();
@@ -306,6 +302,7 @@ function attachEvents() {
     populateCategories();
     updateCurrencyOptions(buildCurrencyCodes(state.data.cache));
     applyTheme(state.data.settings.theme);
+    showAlert('All data has been reset.', 'info');
     render();
   });
   selectors.adviceRefresh.addEventListener('click', loadAdvice);
@@ -327,7 +324,7 @@ function init() {
   populateCategories();
   updateCurrencyOptions(buildCurrencyCodes(state.data.cache), state.data.cache.ratesBase);
   ensureRatesAndOptions(state.data.cache?.ratesBase || 'USD').catch((err) => {
-    selectors.convertStatus.textContent = `Rates unavailable: ${err.message}`;
+    showAlert(`Could not fetch initial rates: ${err.message}`, 'error');
   });
   selectors.expenseDate.value = todayISO();
   attachEvents();
