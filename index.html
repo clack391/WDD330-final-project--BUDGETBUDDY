@@ -12,6 +12,7 @@
 <body class="theme-light">
   <div class="app-shell">
     <header class="topbar">
+      <div id="alert-container"></div>
       <div class="brand">
         <div class="logo">BB</div>
         <div>
@@ -113,7 +114,6 @@
               <input type="date" id="expense-date" required>
             </label>
             <button type="submit" class="button primary">Save expense</button>
-            <p class="muted" id="expense-status"></p>
           </form>
         </div>
       </section>
@@ -178,7 +178,6 @@
               <select id="convert-to"></select>
             </label>
             <button type="submit" class="button primary">Convert</button>
-            <p class="muted" id="convert-status"></p>
           </form>
           <div class="result" id="convert-result"></div>
         </div>
@@ -207,7 +206,6 @@
               </div>
             </label>
             <button type="submit" class="button primary">Save settings</button>
-            <p class="muted" id="settings-status"></p>
           </form>
           <div class="card-foot">
             <button class="button ghost" id="run-api-checks">Run API checks</button>
