@@ -1,10 +1,9 @@
 import { loadData, saveData, resetData } from './storage.js';
 import { categories, formatCurrency, todayISO } from './utils.js';
-import { validateExpense, buildExpense, insertExpense, getRecentExpenses } from './expenseManager.js';
+import { validateExpense, buildExpense, insertExpense, getRecentExpenses, sumByMonth, totalsByCategory, deleteExpense } from './expenseManager.js';
 import { setMonthlyBudget, budgetSnapshot } from './budgetManager.js';
 import { fetchRates, convertAmount, fetchAdvice } from './api.js';
 import { applyTheme, initThemeToggle } from './theme.js';
-import { showAlert } from '../alerts.js';
 
 const state = {
   data: loadData(),
@@ -12,6 +11,9 @@ const state = {
   adviceStatus: 'idle',
   adviceError: '',
   ratesStatus: 'idle',
+  filters: {
+    category: 'all',
+  },
 };
 
 const FALLBACK_CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'NGN', 'JPY', 'AUD', 'CHF', 'CNY', 'INR'];
@@ -30,6 +32,7 @@ const selectors = {
   adviceText: document.getElementById('advice-text'),
   adviceStatus: document.getElementById('advice-status'),
   expenseForm: document.getElementById('expense-form'),
+  expenseStatus: document.getElementById('expense-status'),
   expenseAmount: document.getElementById('expense-amount'),
   expenseCategory: document.getElementById('expense-category'),
   expenseDescription: document.getElementById('expense-description'),
@@ -37,20 +40,31 @@ const selectors = {
   dashboardPeriod: document.getElementById('dashboard-period'),
   dashSpent: document.getElementById('dash-spent'),
   dashRemaining: document.getElementById('dash-remaining'),
+  budgetAlert: document.getElementById('budget-alert'),
+  filterCategory: document.getElementById('filter-category'),
   allExpenses: document.getElementById('all-expenses'),
   historyEmpty: document.getElementById('history-empty'),
   clearData: document.getElementById('clear-data'),
+  pieStatus: document.getElementById('pie-status'),
+  barStatus: document.getElementById('bar-status'),
   converterForm: document.getElementById('converter-form'),
   convertAmount: document.getElementById('convert-amount'),
   convertFrom: document.getElementById('convert-from'),
   convertTo: document.getElementById('convert-to'),
   convertResult: document.getElementById('convert-result'),
+  convertStatus: document.getElementById('convert-status'),
   settingsForm: document.getElementById('settings-form'),
   budgetInput: document.getElementById('budget-input'),
   themeToggle: document.getElementById('theme-toggle'),
+  settingsStatus: document.getElementById('settings-status'),
   apiCheck: document.getElementById('run-api-checks'),
   apiCheckStatus: document.getElementById('api-check-status'),
   adviceRefresh: document.getElementById('advice-refresh'),
+};
+
+const charts = {
+  pie: null,
+  bar: null,
 };
 
 function isRatesFresh(cache) {
@@ -117,6 +131,14 @@ function switchView(viewName) {
   selectors.navLinks.forEach((link) => link.classList.toggle('active', link.dataset.target === viewName));
 }
 
+function renderFilterOptions() {
+  const options = ['all', ...categories];
+  selectors.filterCategory.innerHTML = options
+    .map((value) => `<option value="${value}">${value === 'all' ? 'All categories' : value}</option>`)
+    .join('');
+  selectors.filterCategory.value = state.filters.category;
+}
+
 function populateCategories() {
   selectors.expenseCategory.innerHTML = categories.map((cat) => `<option value="${cat}">${cat}</option>`).join('');
 }
@@ -138,6 +160,7 @@ function renderBudget() {
     ? formatCurrency(snapshot.remaining)
     : '—';
   selectors.dashRemaining.style.color = snapshot.overBudget ? 'var(--red)' : 'inherit';
+  selectors.budgetAlert.textContent = snapshot.overBudget ? 'Budget exceeded!' : '';
 }
 
 function renderRecent() {
@@ -150,7 +173,7 @@ function renderRecent() {
   selectors.recentEmpty.style.display = 'none';
   items.forEach((item) => {
     const li = document.createElement('li');
-    li.className = 'list-item';
+    li.className = 'list-item fade-in';
     li.innerHTML = `<div><strong>${item.description || item.category}</strong><div class="meta">${formatDate(item.date)} • ${
       item.category
     }</div></div><div>${formatCurrency(item.amount)}</div>`;
@@ -158,20 +181,138 @@ function renderRecent() {
   });
 }
 
+function getFilteredExpenses() {
+  const sorted = [...state.data.expenses].sort((a, b) => new Date(b.date) - new Date(a.date));
+  if (state.filters.category === 'all') return sorted;
+  return sorted.filter((item) => item.category === state.filters.category);
+}
+
+function getLastMonths(count = 6) {
+  const now = new Date();
+  const months = [];
+  for (let i = count - 1; i >= 0; i -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    months.push({ key, label: d.toLocaleDateString('en-US', { month: 'short' }) });
+  }
+  return months;
+}
+
+function ensureChart(key, ctx, config) {
+  if (!window.Chart || !ctx) return;
+  if (charts[key]) {
+    charts[key].destroy();
+  }
+  charts[key] = new Chart(ctx, config);
+}
+
+function renderCharts() {
+  if (!window.Chart) {
+    selectors.pieStatus.textContent = 'Charts unavailable (Chart.js not loaded).';
+    selectors.barStatus.textContent = 'Charts unavailable (Chart.js not loaded).';
+    return;
+  }
+  const monthKey = budgetSnapshot(state.data).monthKey;
+  const totals = totalsByCategory(state.data.expenses, monthKey);
+  const labels = Object.keys(totals);
+  const values = Object.values(totals);
+
+  if (!labels.length) {
+    selectors.pieStatus.textContent = 'Add expenses to see category breakdown.';
+    if (charts.pie) {
+      charts.pie.destroy();
+      charts.pie = null;
+    }
+    const pieCanvas = document.getElementById('category-pie');
+    if (pieCanvas?.getContext) pieCanvas.getContext('2d').clearRect(0, 0, pieCanvas.width, pieCanvas.height);
+  } else {
+    selectors.pieStatus.textContent = '';
+    ensureChart(
+      'pie',
+      document.getElementById('category-pie'),
+      {
+        type: 'pie',
+        data: {
+          labels,
+          datasets: [
+            {
+              data: values,
+              backgroundColor: ['#2e86c1', '#1a5276', '#abebc6', '#e74c3c', '#f2c94c', '#8e44ad'],
+            },
+          ],
+        },
+        options: {
+          plugins: {
+            legend: { position: 'bottom' },
+          },
+        },
+      }
+    );
+  }
+
+  const months = getLastMonths(6);
+  const barLabels = months.map((m) => m.label);
+  const barData = months.map((m) => sumByMonth(state.data.expenses, m.key));
+
+  if (!barData.some((value) => value > 0)) {
+    selectors.barStatus.textContent = 'Add expenses to see monthly totals.';
+    if (charts.bar) {
+      charts.bar.destroy();
+      charts.bar = null;
+    }
+    const barCanvas = document.getElementById('monthly-bar');
+    if (barCanvas?.getContext) barCanvas.getContext('2d').clearRect(0, 0, barCanvas.width, barCanvas.height);
+  } else {
+    selectors.barStatus.textContent = '';
+    ensureChart(
+      'bar',
+      document.getElementById('monthly-bar'),
+      {
+        type: 'bar',
+        data: {
+          labels: barLabels,
+          datasets: [
+            {
+              label: 'Total spent',
+              data: barData,
+              backgroundColor: '#2e86c1',
+              borderRadius: 8,
+            },
+          ],
+        },
+        options: {
+          scales: {
+            y: { beginAtZero: true },
+          },
+          plugins: {
+            legend: { display: false },
+          },
+        },
+      }
+    );
+  }
+}
+
 function renderHistory() {
-  const items = [...state.data.expenses].sort((a, b) => new Date(b.date) - new Date(a.date));
+  const items = getFilteredExpenses();
   selectors.allExpenses.innerHTML = '';
   if (!items.length) {
     selectors.historyEmpty.style.display = 'block';
+    selectors.historyEmpty.textContent =
+      state.filters.category === 'all'
+        ? 'No expenses recorded.'
+        : `No expenses in ${state.filters.category}.`;
     return;
   }
   selectors.historyEmpty.style.display = 'none';
   items.forEach((item) => {
     const li = document.createElement('li');
-    li.className = 'list-item';
+    li.className = 'list-item fade-in';
     li.innerHTML = `<div><strong>${item.description || item.category}</strong><div class="meta">${formatDate(item.date)} • ${
       item.category
-    }</div></div><div>${formatCurrency(item.amount)}</div>`;
+    }</div></div><div class="list-actions"><span>${formatCurrency(item.amount)}</span><button class="button danger" data-expense-id="${
+      item.id
+    }">Delete</button></div>`;
     selectors.allExpenses.appendChild(li);
   });
 }
@@ -188,6 +329,7 @@ function renderAdvice() {
 }
 
 function renderConverterResult(output) {
+  selectors.convertStatus.textContent = '';
   selectors.convertResult.textContent = output || '';
 }
 
@@ -202,10 +344,12 @@ function render() {
   renderHistory();
   renderAdvice();
   renderSettings();
+  renderCharts();
 }
 
 function handleExpenseSubmit(event) {
   event.preventDefault();
+  selectors.expenseStatus.textContent = '';
   const payload = {
     amount: selectors.expenseAmount.value,
     category: selectors.expenseCategory.value,
@@ -214,7 +358,7 @@ function handleExpenseSubmit(event) {
   };
   const validation = validateExpense(payload);
   if (!validation.valid) {
-    showAlert(validation.message, 'error');
+    selectors.expenseStatus.textContent = validation.message;
     return;
   }
   const expense = buildExpense(payload);
@@ -222,7 +366,7 @@ function handleExpenseSubmit(event) {
   saveData(state.data);
   selectors.expenseForm.reset();
   selectors.expenseDate.value = todayISO();
-  showAlert('Expense saved!', 'success');
+  selectors.expenseStatus.textContent = 'Expense saved locally.';
   renderBudget();
   renderRecent();
   renderHistory();
@@ -230,7 +374,8 @@ function handleExpenseSubmit(event) {
 
 async function handleConvert(event) {
   event.preventDefault();
-  showAlert('Converting...', 'info', 1500);
+  const usingFresh = isRatesFresh(state.data.cache);
+  selectors.convertStatus.textContent = usingFresh ? 'Using cached rates...' : 'Fetching rates...';
   selectors.convertResult.textContent = '';
   const amount = selectors.convertAmount.value;
   const from = selectors.convertFrom.value;
@@ -242,13 +387,13 @@ async function handleConvert(event) {
       rates: cache.rates,
     });
     if (converted === null) {
-      showAlert('Conversion failed. Try different currencies.', 'error');
+      selectors.convertStatus.textContent = 'Conversion failed. Try different currencies.';
       return;
     }
-    showAlert(`Using latest rates for ${cache.ratesBase}.`, 'success');
+    selectors.convertStatus.textContent = `Rates updated for ${cache.ratesBase}.`;
     selectors.convertResult.textContent = `${formatCurrency(amount, from)} → ${formatCurrency(converted, to)}`;
   } catch (err) {
-    showAlert(`ExchangeRate API error: ${err.message}`, 'error');
+    selectors.convertStatus.textContent = `ExchangeRate API error: ${err.message}`;
   }
 }
 
@@ -273,7 +418,7 @@ function handleSettingsSubmit(event) {
   const budgetValue = selectors.budgetInput.value;
   state.data = setMonthlyBudget(state.data, budgetValue);
   saveData(state.data);
-  showAlert('Settings saved.', 'success');
+  selectors.settingsStatus.textContent = 'Settings saved.';
   renderBudget();
 }
 
@@ -282,9 +427,9 @@ async function runApiChecks() {
   try {
     await ensureRatesAndOptions(state.data.cache?.ratesBase || 'USD');
     await fetchAdvice();
-    showAlert('API checks passed! Converter and tips are ready.', 'success');
+    selectors.apiCheckStatus.textContent = 'APIs reachable. Converter and tips ready.';
   } catch (err) {
-    showAlert(`API check failed: ${err.message}`, 'error');
+    selectors.apiCheckStatus.textContent = `API check failed: ${err.message}`;
   }
 }
 
@@ -294,18 +439,33 @@ function attachEvents() {
   selectors.settingsForm.addEventListener('submit', handleSettingsSubmit);
   selectors.apiCheck.addEventListener('click', runApiChecks);
   selectors.clearData.addEventListener('click', () => {
-    if (!confirm('Are you sure you want to reset all data? This cannot be undone.')) return;
     state.data = resetData();
     selectors.expenseForm.reset();
     selectors.settingsForm.reset();
     selectors.expenseDate.value = todayISO();
     populateCategories();
+    renderFilterOptions();
     updateCurrencyOptions(buildCurrencyCodes(state.data.cache));
     applyTheme(state.data.settings.theme);
-    showAlert('All data has been reset.', 'info');
     render();
   });
   selectors.adviceRefresh.addEventListener('click', loadAdvice);
+  selectors.filterCategory.addEventListener('change', (event) => {
+    state.filters.category = event.target.value;
+    renderHistory();
+  });
+  selectors.allExpenses.addEventListener('click', (event) => {
+    const target = event.target;
+    if (target.matches('button[data-expense-id]')) {
+      const id = target.getAttribute('data-expense-id');
+      state.data = deleteExpense(state.data, id);
+      saveData(state.data);
+      renderBudget();
+      renderRecent();
+      renderHistory();
+      renderCharts();
+    }
+  });
 }
 
 function formatDate(value) {
@@ -322,9 +482,10 @@ function init() {
   });
   attachNavigation();
   populateCategories();
+  renderFilterOptions();
   updateCurrencyOptions(buildCurrencyCodes(state.data.cache), state.data.cache.ratesBase);
   ensureRatesAndOptions(state.data.cache?.ratesBase || 'USD').catch((err) => {
-    showAlert(`Could not fetch initial rates: ${err.message}`, 'error');
+    selectors.convertStatus.textContent = `Rates unavailable: ${err.message}`;
   });
   selectors.expenseDate.value = todayISO();
   attachEvents();

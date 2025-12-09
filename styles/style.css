@@ -229,6 +229,25 @@ main {
   margin: 0;
 }
 
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.filter-field {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.filter-field select {
+  min-width: 140px;
+}
+
 .list {
   list-style: none;
   padding: 0;
@@ -245,11 +264,18 @@ main {
   padding: 0.75rem;
   border: 1px dashed var(--border);
   border-radius: 12px;
+  gap: 0.75rem;
 }
 
 .list-item .meta {
   color: var(--muted);
   font-size: 0.9rem;
+}
+
+.list-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
 }
 
 .button {
@@ -271,6 +297,12 @@ main {
   background: rgba(255, 255, 255, 0.7);
   color: var(--text);
   border: 1px solid var(--border);
+}
+
+.button.danger {
+  background: rgba(231, 76, 60, 0.1);
+  color: var(--red);
+  border: 1px solid rgba(231, 76, 60, 0.4);
 }
 
 .button:hover {
@@ -383,12 +415,50 @@ input:focus, select:focus {
   border: 1px solid var(--border);
 }
 
+.alert {
+  margin-top: 0.35rem;
+  font-weight: 700;
+  color: var(--red);
+}
+
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.chart-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 0.75rem;
+  box-shadow: var(--shadow);
+}
+
+.chart-card canvas {
+  width: 100%;
+}
+
+.chart-status {
+  margin-top: 0.5rem;
+}
+
 .chart-placeholder {
   margin-top: 1rem;
   padding: 1rem;
   border: 1px dashed var(--border);
   border-radius: 12px;
   color: var(--muted);
+}
+
+.fade-in {
+  animation: fadeIn 0.25s ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .advice {
